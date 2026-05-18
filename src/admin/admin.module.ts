@@ -31,6 +31,7 @@ const prisma = new PrismaClient();
                     actionType: 'record',
                     label: 'Verify',
                     icon: 'Check',
+                    component: false,
                     handler: async (request, response, context) => {
                       const { record, currentAdmin } = context;
                       await prisma.lawyerProfile.update({
@@ -90,6 +91,73 @@ const prisma = new PrismaClient();
               resource: { model: getModelByName('ClientProfile'), client: prisma },
               options: {
                 listProperties: ['id', 'fullName', 'photoUrl', 'createdAt'],
+              },
+            },
+            // ── New: Case Management ──────────────────────────────────────────
+            {
+              resource: { model: getModelByName('Case'), client: prisma },
+              options: {
+                listProperties: ['id', 'caseNumber', 'title', 'caseType', 'status', 'courtName', 'courtProvince', 'createdAt'],
+                filterProperties: ['status', 'caseType', 'courtProvince'],
+                editProperties: ['status'],
+                actions: {
+                  close: {
+                    actionType: 'record',
+                    label: 'Close Case',
+                    icon: 'X',
+                    component: false,
+                    handler: async (request, response, context) => {
+                      const { record, currentAdmin } = context;
+                      await prisma.case.update({
+                        where: { id: Number(record.params.id) },
+                        data: { status: 'CLOSED' },
+                      });
+                      return { record: record.toJSON(currentAdmin), notice: { message: 'Case closed', type: 'success' } };
+                    },
+                  },
+                },
+              },
+            },
+            {
+              resource: { model: getModelByName('HearingEntry'), client: prisma },
+              options: {
+                listProperties: ['id', 'hearingDate', 'hearingTime', 'courtRoom', 'judge', 'status', 'createdAt'],
+                filterProperties: ['status'],
+                actions: { delete: { isAccessible: false } },
+              },
+            },
+            {
+              resource: { model: getModelByName('CaseDocument'), client: prisma },
+              options: {
+                listProperties: ['id', 'title', 'category', 'fileUrl', 'isSharedWithClient', 'createdAt'],
+                filterProperties: ['category'],
+                properties: {
+                  fileUrl: { type: 'string' },
+                },
+              },
+            },
+            {
+              resource: { model: getModelByName('ESignatureRequest'), client: prisma },
+              options: {
+                listProperties: ['id', 'status', 'createdAt', 'signedAt'],
+                filterProperties: ['status'],
+                actions: { edit: { isAccessible: false }, delete: { isAccessible: false } },
+              },
+            },
+            {
+              resource: { model: getModelByName('LawFirm'), client: prisma },
+              options: {
+                listProperties: ['id', 'name', 'city', 'province', 'barAssociation', 'isVerified', 'createdAt'],
+                filterProperties: ['isVerified', 'province'],
+                editProperties: ['isVerified'],
+              },
+            },
+            {
+              resource: { model: getModelByName('FirmMember'), client: prisma },
+              options: {
+                listProperties: ['id', 'firmId', 'lawyerId', 'role', 'joinedAt'],
+                filterProperties: ['role'],
+                actions: { edit: { isAccessible: false } },
               },
             },
           ],

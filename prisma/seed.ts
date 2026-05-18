@@ -1,4 +1,4 @@
-import { PrismaClient, Role, VerificationStatus, AppointmentStatus, AppointmentType, DiaryEntryType, DiaryStatus, MessageType } from '@prisma/client';
+import { PrismaClient, Role, VerificationStatus, AppointmentStatus, AppointmentType, DiaryEntryType, DiaryStatus, MessageType, CaseType, CaseStatus, CourtType, CourtProvince, HearingStatus, DocumentCategory, FirmMemberRole } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 
 const prisma = new PrismaClient();
@@ -289,9 +289,10 @@ async function main() {
     },
   ];
 
-  const appointments = await Promise.all(
-    appointmentSeeds.map((a) => prisma.appointment.create({ data: a })),
-  );
+  const existingApptCount = await prisma.appointment.count();
+  const appointments = existingApptCount > 0
+    ? await prisma.appointment.findMany()
+    : await Promise.all(appointmentSeeds.map((a) => prisma.appointment.create({ data: a })));
   console.log(`✅ ${appointments.length} appointments`);
 
   // ─── Reviews (only for COMPLETED appointments) ────────────────────────────────
@@ -302,11 +303,13 @@ async function main() {
     { rating: 4, comment: 'Bilal got my FIR registered quickly. Very knowledgeable about criminal law.' },
   ];
 
-  for (let i = 0; i < completedAppointments.length; i++) {
+  for (let i = 0; i < Math.min(completedAppointments.length, reviewData.length); i++) {
     const appt = completedAppointments[i];
     const review = reviewData[i];
-    await prisma.review.create({
-      data: {
+    await prisma.review.upsert({
+      where: { appointmentId: appt.id },
+      update: {},
+      create: {
         clientId: appt.clientId,
         lawyerId: appt.lawyerId,
         appointmentId: appt.id,
@@ -315,7 +318,7 @@ async function main() {
       },
     });
   }
-  console.log(`✅ ${completedAppointments.length} reviews`);
+  console.log(`✅ ${Math.min(completedAppointments.length, reviewData.length)} reviews`);
 
   // ─── Conversations + Messages ─────────────────────────────────────────────────
   const convSeeds = [
@@ -346,24 +349,29 @@ async function main() {
     const clientUser = await prisma.user.findFirst({ where: { clientProfile: { id: conv.clientId } } });
     const lawyerUser = await prisma.user.findFirst({ where: { lawyerProfile: { id: conv.lawyerId } } });
 
-    const conversation = await prisma.conversation.create({
-      data: {
+    const conversation = await prisma.conversation.upsert({
+      where: { clientId_lawyerId: { clientId: conv.clientId, lawyerId: conv.lawyerId } },
+      update: { lastMessageAt: new Date() },
+      create: {
         clientId: conv.clientId,
         lawyerId: conv.lawyerId,
         lastMessageAt: new Date(),
       },
     });
 
-    for (const msg of conv.messages) {
-      await prisma.message.create({
-        data: {
-          conversationId: conversation.id,
-          senderId: msg.fromClient ? clientUser!.id : lawyerUser!.id,
-          content: msg.content,
-          type: MessageType.TEXT,
-          isRead: true,
-        },
-      });
+    const existingMessages = await prisma.message.count({ where: { conversationId: conversation.id } });
+    if (existingMessages === 0) {
+      for (const msg of conv.messages) {
+        await prisma.message.create({
+          data: {
+            conversationId: conversation.id,
+            senderId: msg.fromClient ? clientUser!.id : lawyerUser!.id,
+            content: msg.content,
+            type: MessageType.TEXT,
+            isRead: true,
+          },
+        });
+      }
     }
   }
   console.log(`✅ ${convSeeds.length} conversations with messages`);
@@ -417,8 +425,231 @@ async function main() {
     },
   ];
 
-  await Promise.all(diarySeeds.map((d) => prisma.diaryEntry.create({ data: d })));
+  const existingDiaryCount = await prisma.diaryEntry.count();
+  if (existingDiaryCount === 0) {
+    await Promise.all(diarySeeds.map((d) => prisma.diaryEntry.create({ data: d })));
+  }
   console.log(`✅ ${diarySeeds.length} diary entries`);
+
+  // ─── Law Firm ─────────────────────────────────────────────────────────────────
+  const ahmedUser = await prisma.user.findUnique({ where: { email: 'ahmed.khan@legalconnect.pk' } });
+  const fatimaUser = await prisma.user.findUnique({ where: { email: 'fatima.malik@legalconnect.pk' } });
+  const firm = await prisma.lawFirm.upsert({
+    where: { ownerId: ahmedUser!.id },
+    update: {},
+    create: {
+      name: 'Khan & Associates',
+      city: 'Lahore',
+      province: 'PUNJAB',
+      address: '45-B, Gulberg III, Lahore',
+      phone: '+924235901234',
+      ownerId: ahmedUser!.id,
+    },
+  });
+
+  // Add Ahmed as OWNER and Fatima as ASSOCIATE
+  const fatimaProfile = fatimaUser ? lawyerProfiles.find((p) => p.userId === fatimaUser.id) : null;
+  await prisma.firmMember.upsert({
+    where: { firmId_lawyerId: { firmId: firm.id, lawyerId: lawyerProfiles[0].id } },
+    update: {},
+    create: { firmId: firm.id, lawyerId: lawyerProfiles[0].id, role: FirmMemberRole.OWNER },
+  });
+  if (fatimaProfile) {
+    await prisma.firmMember.upsert({
+      where: { firmId_lawyerId: { firmId: firm.id, lawyerId: fatimaProfile.id } },
+      update: {},
+      create: { firmId: firm.id, lawyerId: fatimaProfile.id, role: FirmMemberRole.ASSOCIATE },
+    });
+  }
+  console.log(`✅ 1 law firm with members`);
+
+  // ─── Cases ────────────────────────────────────────────────────────────────────
+  const caseSeeds = [
+    {
+      caseNumber: 'LHC-FAM-2024-0012',
+      title: 'Raza vs Raza – Khula Petition',
+      description: 'Khula petition filed by wife. Matters of child custody and maintenance also pending.',
+      caseType: CaseType.FAMILY,
+      status: CaseStatus.HEARING_SCHEDULED,
+      courtName: 'Family Court Lahore',
+      courtCity: 'Lahore',
+      courtProvince: CourtProvince.PUNJAB,
+      courtType: CourtType.FAMILY,
+      plaintiff: { name: 'Sana Raza' },
+      defendant: { name: 'Imran Raza' },
+      lawyerId: lawyerProfiles[0].id,
+      clientId: clientProfiles[0].id,
+      retainerAmount: 50000,
+      notes: 'Client paying in two installments. Next hearing scheduled.',
+    },
+    {
+      caseNumber: 'SHC-COM-2024-0089',
+      title: 'TechCorp vs Alpha Vendors – Contract Dispute',
+      description: 'Commercial dispute over software delivery agreement. Client claims breach of contract.',
+      caseType: CaseType.CORPORATE,
+      status: CaseStatus.IN_PROGRESS,
+      courtName: 'Commercial Court Karachi',
+      courtCity: 'Karachi',
+      courtProvince: CourtProvince.SINDH,
+      courtType: CourtType.HIGH,
+      plaintiff: { name: 'TechCorp Pvt Ltd' },
+      defendant: { name: 'Alpha Vendors Ltd' },
+      lawyerId: lawyerProfiles[1].id,
+      clientId: clientProfiles[1].id,
+      retainerAmount: 150000,
+    },
+    {
+      caseNumber: 'PHC-CRM-2024-0245',
+      title: 'State vs Akbar Ali – Theft Case',
+      description: 'Defending accused in theft under PPC 379. Bail granted. Trial ongoing.',
+      caseType: CaseType.CRIMINAL,
+      status: CaseStatus.IN_PROGRESS,
+      courtName: 'Sessions Court Peshawar',
+      courtCity: 'Peshawar',
+      courtProvince: CourtProvince.KPK,
+      courtType: CourtType.DISTRICT,
+      plaintiff: { name: 'State' },
+      defendant: { name: 'Akbar Ali' },
+      firNumber: '245/2024',
+      lawyerId: lawyerProfiles[2].id,
+      clientId: clientProfiles[2].id,
+      retainerAmount: 30000,
+    },
+    {
+      caseNumber: 'LHC-PRO-2024-0067',
+      title: 'Nawaz vs DHA – Plot Title Dispute',
+      description: 'Disputed title for residential plot in DHA Phase 6. Original documents under verification.',
+      caseType: CaseType.PROPERTY,
+      status: CaseStatus.OPEN,
+      courtName: 'Civil Court Lahore',
+      courtCity: 'Lahore',
+      courtProvince: CourtProvince.PUNJAB,
+      courtType: CourtType.DISTRICT,
+      plaintiff: { name: 'Saima Nawaz' },
+      defendant: { name: 'DHA Lahore' },
+      lawyerId: lawyerProfiles[3].id,
+      clientId: clientProfiles[3].id,
+      retainerAmount: 80000,
+    },
+  ];
+
+  const cases: any[] = [];
+  for (const c of caseSeeds) {
+    const existing = await prisma.case.findFirst({ where: { caseNumber: c.caseNumber } });
+    if (!existing) {
+      const created = await prisma.case.create({ data: c });
+      cases.push(created);
+    } else {
+      cases.push(existing);
+    }
+  }
+  console.log(`✅ ${cases.length} cases`);
+
+  // ─── Hearings ─────────────────────────────────────────────────────────────────
+  const setTime = (d: Date, time: string) => {
+    const [h, m] = time.split(':').map(Number);
+    const copy = new Date(d);
+    copy.setHours(h, m, 0, 0);
+    return copy;
+  };
+
+  const hearingSeeds = [
+    {
+      caseId: cases[0].id,
+      hearingDate: setTime(daysFromNow(7), '10:00'),
+      courtRoom: 'Court Room 3',
+      judge: 'Honorable Justice Ayesha Siddiqa',
+      status: HearingStatus.SCHEDULED,
+    },
+    {
+      caseId: cases[0].id,
+      hearingDate: setTime(daysFromNow(-14), '09:30'),
+      courtRoom: 'Court Room 3',
+      judge: 'Honorable Justice Ayesha Siddiqa',
+      status: HearingStatus.HELD,
+      outcome: 'Petition accepted. Defendant notified. Next date fixed.',
+    },
+    {
+      caseId: cases[1].id,
+      hearingDate: setTime(daysFromNow(14), '11:00'),
+      courtRoom: 'Chamber 7',
+      judge: 'Honorable Justice Tariq Mehmood',
+      status: HearingStatus.SCHEDULED,
+    },
+    {
+      caseId: cases[2].id,
+      hearingDate: setTime(daysFromNow(3), '14:00'),
+      courtRoom: 'Sessions Court 2',
+      judge: 'Honorable ASJ Imran Shah',
+      status: HearingStatus.SCHEDULED,
+    },
+    {
+      caseId: cases[2].id,
+      hearingDate: setTime(daysFromNow(-7), '14:00'),
+      courtRoom: 'Sessions Court 2',
+      judge: 'Honorable ASJ Imran Shah',
+      status: HearingStatus.ADJOURNED,
+      outcome: 'Adjourned — prosecution witness absent.',
+      nextHearingDate: setTime(daysFromNow(3), '14:00'),
+    },
+  ];
+
+  const existingHearingCount = await prisma.hearingEntry.count();
+  if (existingHearingCount === 0) {
+    await Promise.all(hearingSeeds.map((h) => prisma.hearingEntry.create({ data: h })));
+  }
+  console.log(`✅ ${hearingSeeds.length} hearings`);
+
+  // ─── Case Documents ───────────────────────────────────────────────────────────
+  const bilalUser = await prisma.user.findUnique({ where: { email: 'bilal.chaudhry@legalconnect.pk' } });
+  const docSeeds = [
+    {
+      caseId: cases[0].id,
+      uploadedById: ahmedUser!.id,
+      title: 'Khula Petition',
+      category: DocumentCategory.PETITION,
+      fileUrl: 'https://res.cloudinary.com/demo/raw/upload/sample.pdf',
+      fileType: 'application/pdf',
+      fileSizeBytes: 204800,
+      isSharedWithClient: true,
+    },
+    {
+      caseId: cases[0].id,
+      uploadedById: ahmedUser!.id,
+      title: 'Vakalatnama – Raza Case',
+      category: DocumentCategory.VAKALATNAMA,
+      fileUrl: 'https://res.cloudinary.com/demo/raw/upload/sample.pdf',
+      fileType: 'application/pdf',
+      fileSizeBytes: 102400,
+      isSharedWithClient: false,
+    },
+    {
+      caseId: cases[2].id,
+      uploadedById: bilalUser!.id,
+      title: 'FIR Copy – 245/2024',
+      category: DocumentCategory.FIR,
+      fileUrl: 'https://res.cloudinary.com/demo/raw/upload/sample.pdf',
+      fileType: 'application/pdf',
+      fileSizeBytes: 51200,
+      isSharedWithClient: true,
+    },
+  ];
+
+  const existingDocCount = await prisma.caseDocument.count();
+  if (existingDocCount === 0) {
+    await Promise.all(docSeeds.map((d) => prisma.caseDocument.create({ data: d })));
+  }
+  console.log(`✅ ${docSeeds.length} case documents`);
+
+  // ─── Link diary entries to cases ─────────────────────────────────────────────
+  await prisma.diaryEntry.updateMany({
+    where: { title: 'Family Court Hearing - Raza vs Raza' },
+    data: { caseId: cases[0].id },
+  });
+  await prisma.diaryEntry.updateMany({
+    where: { title: 'Sessions Court - Bail Application' },
+    data: { caseId: cases[2].id },
+  });
 
   console.log('\n🎉 Seed complete!\n');
   console.log('─────────────────────────────────────────');
@@ -426,6 +657,10 @@ async function main() {
   console.log('  Lawyers  →  password: Lawyer@123!');
   console.log('  Clients  →  password: Client@123!');
   console.log('  Admin    →  admin@legalconnect.pk / Admin@123!');
+  console.log('─────────────────────────────────────────');
+  console.log('Seeded: specializations, lawyers, clients,');
+  console.log('  appointments, reviews, conversations,');
+  console.log('  diary entries, firm, cases, hearings, docs');
   console.log('─────────────────────────────────────────');
 }
 
