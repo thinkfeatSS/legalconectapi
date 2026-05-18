@@ -5,7 +5,6 @@ import { Database, Resource, getModelByName } from '@adminjs/prisma';
 import { PrismaClient } from '@prisma/client';
 import { AdminResourceService } from './admin-resource.service';
 import { AdminController } from './admin.controller';
-import { SearchModule } from '../search/search.module';
 
 AdminJS.registerAdapter({ Database, Resource });
 
@@ -13,7 +12,6 @@ const prisma = new PrismaClient();
 
 @Module({
   imports: [
-    SearchModule,
     AdminJSModule.createAdminAsync({
       useFactory: () => ({
         adminJsOptions: {

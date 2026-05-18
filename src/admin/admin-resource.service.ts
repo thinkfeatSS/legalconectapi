@@ -1,13 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { SearchService } from '../search/search.service';
 import { VerificationStatus } from '@prisma/client';
 
 @Injectable()
 export class AdminResourceService {
   constructor(
     private prisma: PrismaService,
-    private search: SearchService,
   ) {}
 
   async verifyLawyer(lawyerProfileId: number) {
@@ -15,7 +13,6 @@ export class AdminResourceService {
       where: { id: lawyerProfileId },
       data: { verificationStatus: VerificationStatus.APPROVED, rejectionNote: null },
     });
-    await this.search.syncLawyer(lawyerProfileId);
     return profile;
   }
 
@@ -24,7 +21,6 @@ export class AdminResourceService {
       where: { id: lawyerProfileId },
       data: { verificationStatus: VerificationStatus.REJECTED, rejectionNote: note },
     });
-    await this.search.removeLawyer(lawyerProfileId);
     return profile;
   }
 

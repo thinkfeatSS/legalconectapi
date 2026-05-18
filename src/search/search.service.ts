@@ -1,84 +1,79 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { Meilisearch } from 'meilisearch';
+import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { LawyerSearchDto } from '../lawyers/dto/lawyer.dto';
+import { Prisma, VerificationStatus } from '@prisma/client';
 
 @Injectable()
-export class SearchService implements OnModuleInit {
-  private client: Meilisearch;
-  private readonly INDEX = 'lawyers';
-
-  constructor(
-    private config: ConfigService,
-    private prisma: PrismaService,
-  ) {
-    this.client = new Meilisearch({
-      host: this.config.get<string>('MEILISEARCH_HOST', 'http://localhost:7700'),
-      apiKey: this.config.get<string>('MEILISEARCH_API_KEY', ''),
-    });
-  }
-
-  async onModuleInit() {
-    await this.client.createIndex(this.INDEX, { primaryKey: 'id' });
-    const index = this.client.index(this.INDEX);
-    await index.updateFilterableAttributes(['cities', 'specializations', 'experienceYears', 'avgRating', 'consultationFee', 'verificationStatus']);
-    await index.updateSortableAttributes(['avgRating', 'experienceYears', 'consultationFee']);
-    await index.updateSearchableAttributes(['fullName', 'bio', 'cities', 'specializations']);
-  }
-
-  async syncLawyer(lawyerId: number) {
-    const lawyer = await this.prisma.lawyerProfile.findUnique({
-      where: { id: lawyerId },
-      include: { specializations: { include: { specialization: true } } },
-    });
-    if (!lawyer) return;
-
-    const doc = {
-      id: lawyer.id,
-      fullName: lawyer.fullName,
-      bio: lawyer.bio ?? '',
-      cities: lawyer.cities as string[],
-      specializations: lawyer.specializations.map((s) => s.specialization.name),
-      experienceYears: lawyer.experienceYears,
-      consultationFee: Number(lawyer.consultationFee),
-      avgRating: lawyer.avgRating,
-      totalReviews: lawyer.totalReviews,
-      photoUrl: lawyer.photoUrl ?? '',
-      verificationStatus: lawyer.verificationStatus,
-    };
-
-    await this.client.index(this.INDEX).addDocuments([doc]);
-  }
-
-  async removeLawyer(lawyerId: number) {
-    await this.client.index(this.INDEX).deleteDocument(lawyerId);
-  }
+export class SearchService {
+  constructor(private prisma: PrismaService) {}
 
   async search(dto: LawyerSearchDto) {
-    const filters: string[] = ['verificationStatus = "APPROVED"'];
-
-    if (dto.city) filters.push(`cities = "${dto.city}"`);
-    if (dto.specialization) filters.push(`specializations = "${dto.specialization}"`);
-    if (dto.minExperience !== undefined) filters.push(`experienceYears >= ${dto.minExperience}`);
-    if (dto.maxFee !== undefined) filters.push(`consultationFee <= ${dto.maxFee}`);
-    if (dto.minRating !== undefined) filters.push(`avgRating >= ${dto.minRating}`);
-
     const page = dto.page ?? 1;
     const limit = dto.limit ?? 10;
+    const skip = (page - 1) * limit;
 
-    const result = await this.client.index(this.INDEX).search(dto.q ?? '', {
-      filter: filters.join(' AND '),
-      sort: ['avgRating:desc'],
-      limit,
-      offset: (page - 1) * limit,
-    });
-
-    return {
-      hits: result.hits,
-      total: result.estimatedTotalHits,
-      page,
-      limit,
+    const where: Prisma.LawyerProfileWhereInput = {
+      verificationStatus: VerificationStatus.APPROVED,
     };
+
+    if (dto.q) {
+      where.OR = [
+        { fullName: { contains: dto.q } },
+        { bio: { contains: dto.q } },
+        { specializations: { some: { specialization: { name: { contains: dto.q } } } } },
+      ];
+    }
+
+    if (dto.city) {
+      where.cities = { array_contains: dto.city } as Prisma.JsonFilter;
+    }
+
+    if (dto.specialization) {
+      where.specializations = {
+        some: { specialization: { name: dto.specialization } },
+      };
+    }
+
+    if (dto.minExperience !== undefined) {
+      where.experienceYears = { ...(where.experienceYears as object), gte: dto.minExperience };
+    }
+
+    if (dto.maxFee !== undefined) {
+      where.consultationFee = { lte: dto.maxFee };
+    }
+
+    if (dto.minRating !== undefined) {
+      where.avgRating = { gte: dto.minRating };
+    }
+
+    const [lawyers, total] = await Promise.all([
+      this.prisma.lawyerProfile.findMany({
+        where,
+        orderBy: { avgRating: 'desc' },
+        skip,
+        take: limit,
+        select: {
+          id: true,
+          fullName: true,
+          bio: true,
+          cities: true,
+          experienceYears: true,
+          consultationFee: true,
+          avgRating: true,
+          totalReviews: true,
+          photoUrl: true,
+          verificationStatus: true,
+          specializations: { select: { specialization: { select: { name: true } } } },
+        },
+      }),
+      this.prisma.lawyerProfile.count({ where }),
+    ]);
+
+    const hits = lawyers.map((l) => ({
+      ...l,
+      specializations: l.specializations.map((s) => s.specialization.name),
+    }));
+
+    return { hits, total, page, limit };
   }
 }

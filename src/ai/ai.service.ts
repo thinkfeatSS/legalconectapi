@@ -72,7 +72,7 @@ export class AiService {
     }
 
     const model = this.genAI.getGenerativeModel({
-      model: 'gemini-1.5-flash',
+      model: 'gemini-2.0-flash-lite',
       systemInstruction: dto.mode === AiMode.CLIENT ? CLIENT_SYSTEM_PROMPT : LAWYER_SYSTEM_PROMPT,
       safetySettings: [
         { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE },
@@ -84,12 +84,22 @@ export class AiService {
       ? `Context: ${dto.context}\n\nQuestion: ${dto.message}`
       : dto.message;
 
-    const result = await model.generateContent(prompt);
-    const text = result.response.text();
-
-    return {
-      response: text,
-      disclaimer: dto.mode === AiMode.CLIENT ? CLIENT_DISCLAIMER : '',
-    };
+    try {
+      const result = await model.generateContent(prompt);
+      const text = result.response.text();
+      return {
+        response: text,
+        disclaimer: dto.mode === AiMode.CLIENT ? CLIENT_DISCLAIMER : '',
+      };
+    } catch (err: any) {
+      if (err?.status === 429) {
+        this.logger.warn('Gemini rate limit hit');
+        return {
+          response: 'The AI assistant is temporarily unavailable due to high demand. Please try again in a few minutes.',
+          disclaimer: '',
+        };
+      }
+      throw err;
+    }
   }
 }

@@ -2,14 +2,12 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { UpdateLawyerProfileDto } from './dto/lawyer.dto';
-import { SearchService } from '../search/search.service';
 
 @Injectable()
 export class LawyersService {
   constructor(
     private prisma: PrismaService,
     private uploads: UploadsService,
-    private search: SearchService,
   ) {}
 
   async getProfile(lawyerProfileId: number) {
@@ -69,7 +67,6 @@ export class LawyersService {
       }
     }
 
-    await this.search.syncLawyer(updated.id);
     return updated;
   }
 
@@ -79,7 +76,6 @@ export class LawyersService {
       where: { userId },
       data: { photoUrl: result.secure_url },
     });
-    await this.search.syncLawyer(updated.id);
     return { photoUrl: result.secure_url };
   }
 

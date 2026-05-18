@@ -48,6 +48,7 @@ export class DiaryService {
         reminderDate: dto.reminderDate ? new Date(dto.reminderDate) : undefined,
         clientName: dto.clientName,
         courtName: dto.courtName,
+        caseId: dto.caseId,
       },
     });
 
@@ -81,6 +82,7 @@ export class DiaryService {
         status: dto.status,
         clientName: dto.clientName,
         courtName: dto.courtName,
+        caseId: dto.caseId,
       },
     });
 

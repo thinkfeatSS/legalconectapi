@@ -1,4 +1,4 @@
-import { IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsDateString, IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
 import { DiaryEntryType, DiaryStatus } from '@prisma/client';
 
 export class CreateDiaryEntryDto {
@@ -27,6 +27,10 @@ export class CreateDiaryEntryDto {
   @IsOptional()
   @IsString()
   courtName?: string;
+
+  @IsOptional()
+  @IsNumber()
+  caseId?: number;
 
   @IsOptional()
   syncToCalendar?: boolean;
@@ -60,6 +64,10 @@ export class UpdateDiaryEntryDto {
   @IsOptional()
   @IsString()
   courtName?: string;
+
+  @IsOptional()
+  @IsNumber()
+  caseId?: number;
 
   @IsOptional()
   syncToCalendar?: boolean;

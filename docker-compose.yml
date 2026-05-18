@@ -1,17 +1,21 @@
-version: '3.9'
 
 services:
   api:
     build:
       context: .
       dockerfile: Dockerfile
+      target: dev
     container_name: legalconnect-api
     ports:
       - '3000:3000'
+    volumes:
+      - ./src:/app/src
+      - ./prisma:/app/prisma
+      - /app/node_modules
     environment:
       DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD:-password}@mysql:3306/legalconnect
       REDIS_URL: redis://redis:6379
-      MEILISEARCH_HOST: http://meilisearch:7700
+      NODE_ENV: development
       # Cap Node.js heap — 384 MB leaves headroom for ts-node hot-reload in dev
       NODE_OPTIONS: "--max-old-space-size=384"
     env_file:
@@ -21,8 +25,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      meilisearch:
-        condition: service_started
     restart: unless-stopped
 
   mysql:
@@ -67,22 +69,6 @@ services:
       retries: 5
     restart: unless-stopped
 
-  meilisearch:
-    image: getmeili/meilisearch:latest
-    container_name: legalconnect-meilisearch
-    ports:
-      - '7700:7700'
-    environment:
-      MEILI_MASTER_KEY: ${MEILISEARCH_API_KEY:-masterKey}
-      MEILI_ENV: production
-      # Cap Meilisearch indexing memory to 128 MB
-      MEILI_MAX_INDEXING_MEMORY: 128Mb
-      MEILI_MAX_INDEXING_THREADS: 1
-    volumes:
-      - meilisearch_data:/meili_data
-    restart: unless-stopped
-
 volumes:
   mysql_data:
   redis_data:
-  meilisearch_data:

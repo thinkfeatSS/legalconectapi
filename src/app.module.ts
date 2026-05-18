@@ -14,6 +14,12 @@ import { DiaryModule } from './diary/diary.module';
 import { ReviewsModule } from './reviews/reviews.module';
 import { AiModule } from './ai/ai.module';
 import { AdminModule } from './admin/admin.module';
+import { CasesModule } from './cases/cases.module';
+import { HearingsModule } from './hearings/hearings.module';
+import { DocumentsModule } from './documents/documents.module';
+import { FirmModule } from './firm/firm.module';
+import { CalendarModule } from './calendar/calendar.module';
+import { AnalyticsModule } from './analytics/analytics.module';
 
 @Module({
   imports: [
@@ -32,6 +38,12 @@ import { AdminModule } from './admin/admin.module';
     ReviewsModule,
     AiModule,
     AdminModule,
+    CasesModule,
+    HearingsModule,
+    DocumentsModule,
+    FirmModule,
+    CalendarModule,
+    AnalyticsModule,
   ],
 })
 export class AppModule {}
